@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild -project SunsetHue.xcodeproj -scheme SunsetHue \
-            -configuration Debug -destination 'platform=macOS' \
+            -configuration Debug -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath "$RUNNER_TEMP/codeql-derived-data" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             COMPILATION_CACHE_ENABLE_CACHING=NO SWIFT_ENABLE_COMPILE_CACHE=NO \

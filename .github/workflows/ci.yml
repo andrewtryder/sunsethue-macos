@@ -116,7 +116,7 @@ jobs:
           xcodebuild \
             -scheme SunsetHue \
             -configuration Debug \
-            -destination 'platform=macOS' \
+            -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build/DerivedData-ci-unsigned \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
