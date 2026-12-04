@@ -69,10 +69,12 @@ if [[ "${DRY_RUN}" == "0" ]]; then
   fi
 fi
 
-# Require clean git working tree (allow untracked build/dist which are ignored, and SunsetHue.xcodeproj which is regenerated)
-if ! git diff --quiet -- ':!SunsetHue.xcodeproj' ':!scripts/release-local.sh' || ! git diff --cached --quiet; then
+# Ignored build outputs are fine; every tracked or untracked source change can
+# affect generated projects or package contents and must be committed first.
+WORKTREE_STATUS="$(git status --porcelain --untracked-files=all)"
+if [[ -n "${WORKTREE_STATUS}" ]]; then
   if [[ "${DRY_RUN}" == "0" ]]; then
-    echo "Error: git working tree has unstaged or staged changes. Please commit or stash before releasing." >&2
+    echo "Error: git working tree has uncommitted changes. Please commit or stash before releasing." >&2
     git status --short >&2
     exit 1
   else
@@ -99,8 +101,20 @@ if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
 fi
 
 REMOTE_TAG_EXISTS=0
-if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "${TAG}"; then
+REMOTE_TAG_COMMIT=""
+if ! REMOTE_TAG_REFS="$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${TAG}^{}")"; then
+  if [[ "${DRY_RUN}" == "0" ]]; then
+    echo "Error: unable to read remote tag '${TAG}' from origin." >&2
+    exit 1
+  fi
+  echo "Note [dry-run]: unable to read remote tag '${TAG}'."
+  REMOTE_TAG_REFS=""
+fi
+REMOTE_TAG_OBJECT="$(printf '%s\n' "${REMOTE_TAG_REFS}" | awk -v ref="refs/tags/${TAG}" '$2 == ref {print $1}')"
+REMOTE_TAG_PEELED="$(printf '%s\n' "${REMOTE_TAG_REFS}" | awk -v ref="refs/tags/${TAG}^{}" '$2 == ref {print $1}')"
+if [[ -n "${REMOTE_TAG_OBJECT}" ]]; then
   REMOTE_TAG_EXISTS=1
+  REMOTE_TAG_COMMIT="${REMOTE_TAG_PEELED:-${REMOTE_TAG_OBJECT}}"
 fi
 
 if [[ "${DRY_RUN}" == "0" ]]; then
@@ -117,6 +131,10 @@ if [[ "${DRY_RUN}" == "0" ]]; then
   HEAD_COMMIT="$(git rev-parse HEAD)"
   if [[ "${TAG_COMMIT}" != "${HEAD_COMMIT}" ]]; then
     echo "Error: HEAD (${HEAD_COMMIT}) does not point to tag ${TAG} (${TAG_COMMIT})." >&2
+    exit 1
+  fi
+  if [[ "${REMOTE_TAG_COMMIT}" != "${HEAD_COMMIT}" ]]; then
+    echo "Error: remote tag ${TAG} (${REMOTE_TAG_COMMIT}) does not point to HEAD (${HEAD_COMMIT})." >&2
     exit 1
   fi
 else
@@ -147,6 +165,9 @@ fi
 
 echo "Verifying Xcode project generation…"
 xcodegen generate
+if [[ "${DRY_RUN}" == "0" ]]; then
+  git diff --exit-code -- SunsetHue.xcodeproj
+fi
 
 # E. Packaging
 echo "Building and packaging universal unsigned DMG…"
@@ -158,6 +179,11 @@ STABLE_DMG="${ROOT}/dist/SunsetHue-macos-unsigned.dmg"
 
 if [[ ! -f "${VERSIONED_DMG}" ]]; then
   echo "Error: versioned DMG not found at ${VERSIONED_DMG}" >&2
+  exit 1
+fi
+
+if [[ ! -f "${STABLE_DMG}" ]] || ! cmp -s "${VERSIONED_DMG}" "${STABLE_DMG}"; then
+  echo "Error: stable DMG is missing or differs from the versioned DMG." >&2
   exit 1
 fi
 

@@ -1,0 +1,75 @@
+name: CodeQL
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.release-please-manifest.json'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.release-please-manifest.json'
+  schedule:
+    - cron: '27 5 * * 1'
+  workflow_dispatch:
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+permissions:
+  contents: read
+  security-events: write
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+jobs:
+  swift:
+    name: Analyze Swift
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          [[ "$(xcodebuild -version)" == $'Xcode 26.2\nBuild version 17C52' ]]
+          xcodebuild -version
+          swift --version
+          uname -sm
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: swift
+          build-mode: manual
+          db-location: ${{ runner.temp }}/sunsethue-codeql-db
+      - name: Build app, widget, and package for extraction
+        run: |
+          set -euo pipefail
+          xcodebuild -project SunsetHue.xcodeproj -scheme SunsetHue \
+            -configuration Debug -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/codeql-derived-data" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=NO SWIFT_ENABLE_COMPILE_CACHE=NO \
+            SWIFT_USE_INTEGRATED_DRIVER=NO build
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:swift
+      - name: Verify Swift database source archive
+        run: python3 scripts/verify_codeql_sources.py "$RUNNER_TEMP/sunsethue-codeql-db/swift/src.zip"
+  interpreted:
+    name: Analyze ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

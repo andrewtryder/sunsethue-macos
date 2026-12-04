@@ -57,6 +57,17 @@ def _string(value: object, label: str) -> str:
 
 def verify(root: Path, expected: str | None = None) -> str:
     versions = read_versions(root)
+    project = (root / "SunsetHue.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+    generated = re.findall(r"^\s*MARKETING_VERSION = ([0-9]+\.[0-9]+\.[0-9]+);$", project, re.MULTILINE)
+    if not generated or set(generated) != {versions["project.yml"]}:
+        raise VersionError(f"Generated Xcode project marketing versions differ: {generated}")
+    xcconfig = (root / "Config/Version.xcconfig").read_text(encoding="utf-8")
+    spec = (root / "project.yml").read_text(encoding="utf-8")
+    build_config = re.findall(r"^CURRENT_PROJECT_VERSION\s*=\s*([0-9]+)\s*(?://.*)?$", xcconfig, re.MULTILINE)
+    build_spec = re.findall(r"^\s*CURRENT_PROJECT_VERSION:\s*([0-9]+)\s*(?:#.*)?$", spec, re.MULTILINE)
+    build_generated = re.findall(r"^\s*CURRENT_PROJECT_VERSION = ([0-9]+);$", project, re.MULTILINE)
+    if len(build_config) != 1 or len(build_spec) != 1 or not build_generated or set(build_config + build_spec + build_generated) != {build_config[0]}:
+        raise VersionError(f"Build versions differ: xcconfig={build_config}, project.yml={build_spec}, generated={build_generated}")
     unique = set(versions.values())
     if len(unique) != 1:
         raise VersionError(f"Version declarations differ: {versions}")

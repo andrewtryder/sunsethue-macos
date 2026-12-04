@@ -6,6 +6,9 @@
 #   ./scripts/quality.sh --full     # check every Swift file in the repo (default when run directly)
 #   ./scripts/quality.sh --fix      # apply SwiftFormat fixes first, then run the full gate
 #
+# Staged mode selects staged paths but checks their working-tree contents;
+# re-stage fixes and review partially staged files before committing.
+#
 # Checks run:
 #   1. swiftformat --lint           (formatting)
 #   2. swiftlint --strict           (code quality; warnings fail in strict mode)
@@ -47,21 +50,30 @@ done
 # ---------------------------------------------------------------------------
 if [[ "$FIX" -eq 1 ]]; then
   log "swiftformat (applying fixes)"
-  swiftformat . || fail "swiftformat failed to run"
+  swiftformat . || { fail "swiftformat failed to run"; exit 1; }
 fi
 
 # ---------------------------------------------------------------------------
 # Determine the file set being checked.
 # ---------------------------------------------------------------------------
 if [[ "$MODE" == "staged" ]]; then
-  SWIFT_FILES="$(git diff --cached --name-only --diff-filter=ACMR -- '*.swift' || true)"
-  if [[ -z "$SWIFT_FILES" ]]; then
+  STAGED_LIST="$(mktemp "${TMPDIR:-/tmp}/sunsethue-staged.XXXXXX")"
+  trap 'rm -f "$STAGED_LIST"' EXIT
+  if ! git diff --cached --name-only -z --diff-filter=ACMR -- '*.swift' > "$STAGED_LIST"; then
+    fail "Unable to read staged files."
+    exit 1
+  fi
+  SWIFT_FILES=()
+  while IFS= read -r -d '' file; do
+    SWIFT_FILES+=("$file")
+  done < "$STAGED_LIST"
+  if [[ "${#SWIFT_FILES[@]}" -eq 0 ]]; then
     log "No staged Swift files; skipping formatting/lint checks."
     exit 0
   fi
-  log "Checking $(echo "$SWIFT_FILES" | wc -l | tr -d ' ') staged Swift file(s)"
+  log "Checking ${#SWIFT_FILES[@]} staged Swift file(s)"
+
 else
-  SWIFT_FILES=""
   log "Checking all Swift sources (full mode)"
 fi
 
@@ -72,8 +84,7 @@ FAILED=0
 # ---------------------------------------------------------------------------
 log "swiftformat --lint"
 if [[ "$MODE" == "staged" ]]; then
-  # shellcheck disable=SC2086
-  if ! swiftformat --lint $SWIFT_FILES; then
+  if ! swiftformat --lint "${SWIFT_FILES[@]}"; then
     fail "Formatting violations in staged files. Run './scripts/quality.sh --fix' and re-stage."
     FAILED=1
   fi
@@ -89,8 +100,7 @@ fi
 # ---------------------------------------------------------------------------
 log "swiftlint --strict"
 if [[ "$MODE" == "staged" ]]; then
-  # shellcheck disable=SC2086
-  if ! swiftlint lint --strict --quiet $SWIFT_FILES; then
+  if ! swiftlint lint --strict --quiet "${SWIFT_FILES[@]}"; then
     fail "SwiftLint violations in staged files."
     FAILED=1
   fi
@@ -106,23 +116,25 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$MODE" == "full" ]]; then
   log "swift test"
-  if ! swift test 2>&1 | tail -5; then
-    : # swift test prints its own failure summary; tail keeps the log readable
-  fi
-  TEST_RESULT="${PIPESTATUS[0]}"
-  if [[ "$TEST_RESULT" -ne 0 ]]; then
+  if ! swift test; then
     fail "Unit tests failed."
     FAILED=1
   fi
 
   log "bash -n (shell syntax)"
-  SHELL_SCRIPTS="$(find scripts -name '*.sh' -type f)"
-  for sh in $SHELL_SCRIPTS; do
-    if ! bash -n "$sh"; then
-      fail "Shell syntax error in ${sh}"
-      FAILED=1
-    fi
-  done
+  SCRIPT_LIST="$(mktemp "${TMPDIR:-/tmp}/sunsethue-scripts.XXXXXX")"
+  if ! find scripts -name '*.sh' -type f -print0 > "$SCRIPT_LIST"; then
+    fail "Unable to enumerate shell scripts."
+    FAILED=1
+  else
+    while IFS= read -r -d '' sh; do
+      if ! bash -n "$sh"; then
+        fail "Shell syntax error in ${sh}"
+        FAILED=1
+      fi
+    done < "$SCRIPT_LIST"
+  fi
+  rm -f "$SCRIPT_LIST"
 fi
 
 if [[ "$FAILED" -ne 0 ]]; then

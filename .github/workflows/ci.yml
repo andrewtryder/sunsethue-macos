@@ -1,59 +1,48 @@
 name: CI
-
-# CI runs the full quality gate on every push and PR: formatting (SwiftFormat),
-# linting (SwiftLint), package tests, an unsigned application build, XcodeGen
-# project sync, release metadata, and shell syntax. No signing identity,
-# provisioning profile, or notarization is required anywhere. Expensive extra
-# work (universal build, DMG packaging, sanitizers) remains local-only via
-# scripts/package-unsigned.sh.
-
 on:
   push:
     branches: [main, master]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/commitlint.yml'
-      - 'LICENSE'
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/commitlint.yml'
-      - 'LICENSE'
-
+  workflow_dispatch:
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
 permissions:
   contents: read
-
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      macos: ${{ steps.classify.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/ci_changes.py
   package-tests:
     name: Quality gate, tests, and unsigned build
-    if: |
-      github.actor != 'github-actions[bot]' &&
-      !startsWith(github.head_ref, 'release-please--') &&
-      !startsWith(github.event.head_commit.message, 'chore: release') &&
-      !startsWith(github.event.pull_request.title, 'chore: release')
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-26
-    timeout-minutes: 45
-
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Select Xcode
         run: |
-          if [[ -d /Applications/Xcode.app ]]; then
-            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-          else
-            latest="$(find /Applications -maxdepth 1 -type d -name 'Xcode_*.app' | sort -V | tail -1)"
-            sudo xcode-select -s "${latest}/Contents/Developer"
-          fi
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          [[ "$(xcodebuild -version)" == $'Xcode 26.2\nBuild version 17C52' ]]
+          uname -sm
           xcodebuild -version
           swift --version
 
@@ -73,11 +62,11 @@ jobs:
           SWIFTFORMAT_VERSION="0.64.7"
           SWIFTFORMAT_SHA256="e82e224325cbd3403fc7b68caf6c917926dc106de3af875fca4b87e3c4634038"
 
-          curl -fsSL -o "${TOOLS_DIR}/xcodegen.zip" \
+          curl --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 120 -fsSL -o "${TOOLS_DIR}/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
-          curl -fsSL -o "${TOOLS_DIR}/portable_swiftlint.zip" \
+          curl --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 120 -fsSL -o "${TOOLS_DIR}/portable_swiftlint.zip" \
             "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
-          curl -fsSL -o "${TOOLS_DIR}/swiftformat.zip" \
+          curl --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 120 -fsSL -o "${TOOLS_DIR}/swiftformat.zip" \
             "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
 
           printf '%s  %s\n' "${XCODEGEN_SHA256}" "${TOOLS_DIR}/xcodegen.zip" | shasum -a 256 --check
@@ -119,9 +108,6 @@ jobs:
       - name: Verify generated Xcode project matches commit
         run: git diff --exit-code -- SunsetHue.xcodeproj
 
-      - name: Verify version metadata
-        run: python3 scripts/verify_release_metadata.py
-
       - name: Run package tests
         run: swift test
 
@@ -140,6 +126,7 @@ jobs:
       - name: Verify built app bundle
         run: |
           APP="build/DerivedData-ci-unsigned/Build/Products/Debug/SunsetHue.app"
+          test -d "$APP/Contents/PlugIns/SunsetHueWidget.appex"
           test -d "$APP"
           test -x "$APP/Contents/MacOS/SunsetHue"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"
@@ -149,7 +136,6 @@ jobs:
     name: Fast static checks (secrets and shell syntax)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -158,21 +144,48 @@ jobs:
         run: |
           set -euo pipefail
           command -v rg >/dev/null 2>&1 || sudo apt-get install -y ripgrep
-          if rg -n --hidden \
+          status=0
+          rg -n --hidden \
             -g '!**/Fixtures/**' -g '!**/.git/**' -g '!**/build/**' -g '!**/.build/**' -g '!**/DerivedData/**' \
             -e 'x-api-key:\s*[A-Za-z0-9_-]{20,}' \
             -e 'SUNSETHUE_API_KEY\s*=\s*['\''"][^'\''"]+['\''"]' \
             -e 'sk_live_[A-Za-z0-9]+' \
-            . ; then
-            echo "Potential secret pattern found" >&2
-            exit 1
-          fi
-          echo "Secret scan passed"
+            . || status=$?
+          case "$status" in
+            0) echo "Potential secret pattern found" >&2; exit 1 ;;
+            1) echo "Secret scan passed" ;;
+            *) echo "Secret scan failed (exit $status)" >&2; exit "$status" ;;
+          esac
 
       - name: Shell syntax checks
         run: |
           set -euo pipefail
-          for sh in $(find scripts -name '*.sh' -type f); do
+          find scripts -name '*.sh' -type f -print0 > "$RUNNER_TEMP/shell-scripts"
+          while IFS= read -r -d "" sh; do
             bash -n "$sh"
             echo "OK $sh"
-          done
+          done < "$RUNNER_TEMP/shell-scripts"
+
+      - name: Verify version metadata and change classifier
+        run: |
+          python3 scripts/verify_release_metadata.py
+          python3 -m unittest discover -s scripts/tests
+
+  gate:
+    name: CI required
+    if: always()
+    needs: [changes, fast-checks, package-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHANGES: ${{ needs.changes.result }}
+      FAST: ${{ needs.fast-checks.result }}
+      MACOS: ${{ needs.package-tests.result }}
+      REQUIRED: ${{ needs.changes.outputs.macos }}
+    steps:
+      - name: Verify expected results
+        run: |
+          set -euo pipefail
+          echo "Changes=$CHANGES fast=$FAST macOS=$MACOS required=$REQUIRED"
+          [[ "$CHANGES" == success && "$FAST" == success ]]
+          [[ ( "$REQUIRED" == true && "$MACOS" == success ) || ( "$REQUIRED" == false && "$MACOS" == skipped ) ]]

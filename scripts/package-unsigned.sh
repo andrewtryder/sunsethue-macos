@@ -11,14 +11,12 @@ source "${ROOT}/scripts/lib/app-tools.sh"
 DERIVED="${ROOT}/build/DerivedData"
 DIST="${ROOT}/dist"
 APP_NAME="SunsetHue"
-VERSION="$(sed -n 's/^MARKETING_VERSION *= *\([0-9.]*\).*/\1/p' Config/Version.xcconfig | head -1 | tr -d '[:space:]')"
-if [[ -z "${VERSION}" ]]; then
-  VERSION="1.0.0"
-fi
-
 if command -v xcodegen >/dev/null 2>&1; then
   xcodegen generate
 fi
+
+# Fail before deleting prior artifacts or building if release declarations disagree.
+VERSION="$(python3 scripts/verify_release_metadata.py)"
 
 rm -rf "${DERIVED}" "${DIST}"
 mkdir -p "${DIST}"
@@ -37,10 +35,6 @@ xcodebuild \
   build
 
 APP_PATH="${DERIVED}/Build/Products/Release/${APP_NAME}.app"
-if [[ ! -d "${APP_PATH}" ]]; then
-  # Fall back to Debug products if Release folder naming differs.
-  APP_PATH="${DERIVED}/Build/Products/Debug/${APP_NAME}.app"
-fi
 
 if [[ ! -d "${APP_PATH}" ]]; then
   echo "Built app not found under ${DERIVED}/Build/Products" >&2

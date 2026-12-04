@@ -56,3 +56,7 @@ node_modules/
 # Testing / coverage
 coverage/
 *.xcresult
+
+# Python validation
+__pycache__/
+*.py[cod]
