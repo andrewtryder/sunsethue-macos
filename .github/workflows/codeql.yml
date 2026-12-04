@@ -2,15 +2,7 @@ name: CodeQL
 on:
   push:
     branches: [main, master]
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
-      - '.release-please-manifest.json'
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
-      - '.release-please-manifest.json'
   schedule:
     - cron: '27 5 * * 1'
   workflow_dispatch:
@@ -20,11 +12,29 @@ permissions:
   contents: read
   security-events: write
 concurrency:
-  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  group: codeql-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}
 jobs:
+  changes:
+    name: Classify CodeQL changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      swift: ${{ steps.classify.outputs.swift }}
+      interpreted: ${{ steps.classify.outputs.interpreted }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/codeql_changes.py
   swift:
     name: Analyze Swift
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -66,12 +76,14 @@ jobs:
           python3 scripts/verify_codeql_coverage.py "$RUNNER_TEMP/sunsethue-coverage.csv"
   interpreted:
     name: Analyze ${{ matrix.language }}
+    needs: changes
+    if: needs.changes.outputs.interpreted != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        language: [python, javascript-typescript, actions]
+        language: ${{ fromJSON(needs.changes.outputs.interpreted) }}
     steps:
       - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
@@ -81,3 +93,29 @@ jobs:
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
+  gate:
+    name: CodeQL selection gate
+    if: always()
+    needs: [changes, swift, interpreted]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CHANGES: ${{ needs.changes.result }}
+      SWIFT_REQUIRED: ${{ needs.changes.outputs.swift }}
+      INTERPRETED_REQUIRED: ${{ needs.changes.outputs.interpreted }}
+      SWIFT_RESULT: ${{ needs.swift.result }}
+      INTERPRETED_RESULT: ${{ needs.interpreted.result }}
+    steps:
+      - name: Verify selected analyses completed
+        run: |
+          set -euo pipefail
+          [[ "$CHANGES" == success ]] || exit 1
+          case "$SWIFT_REQUIRED:$SWIFT_RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "Unexpected Swift selection/result: $SWIFT_REQUIRED/$SWIFT_RESULT" >&2; exit 1 ;;
+          esac
+          if [[ "$INTERPRETED_REQUIRED" == '[]' ]]; then
+            [[ "$INTERPRETED_RESULT" == skipped ]] || exit 1
+          else
+            [[ -n "$INTERPRETED_REQUIRED" && "$INTERPRETED_RESULT" == success ]] || exit 1
+          fi
