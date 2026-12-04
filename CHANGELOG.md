@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.1](https://github.com/andrewtryder/sunsethue-macos/compare/v1.6.0...v1.6.1) (2026-12-04)
+
+
+### Performance Improvements
+
+* **ci:** avoid unnecessary CodeQL scans ([#30](https://github.com/andrewtryder/sunsethue-macos/issues/30)) ([973fa07](https://github.com/andrewtryder/sunsethue-macos/commit/973fa0789cc342a6f4293c53c27d42fa92f223d8))
+* **ci:** select arm64 for hosted builds ([#28](https://github.com/andrewtryder/sunsethue-macos/issues/28)) ([4df1814](https://github.com/andrewtryder/sunsethue-macos/commit/4df181455550c575482c1fa91833251d3ae616d5))
+
 ## [1.6.0](https://github.com/andrewtryder/sunsethue-macos/compare/v1.5.0...v1.6.0) (2026-11-20)
 
 
