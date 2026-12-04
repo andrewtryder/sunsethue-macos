@@ -188,3 +188,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 - `docs:` documentation updates
 - `refactor:` code refactoring without behavior change
 - `chore:` maintenance, build scripts, release tooling
+
+For CI behavior, CodeQL migration and performance measurement, see [CI and CodeQL operations](docs/ci-modernization.md). Repository-specific agent instructions are in [AGENTS.md](AGENTS.md).
+
+The staged quality gate checks working-tree contents for staged Swift paths; when a file is partially staged, inspect the staged diff separately.

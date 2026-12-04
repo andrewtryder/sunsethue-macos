@@ -42,7 +42,7 @@ This document tracks runtime invariants, platform integration boundaries, and ve
 
 ## Continuous Integration
 
-- `ci.yml` (pull requests and `main`): one macOS job (`swift test`, XcodeGen drift check, release metadata) plus a Linux secret scan.
+- `ci.yml` runs Linux static and release metadata checks on every pull request and main push; build-relevant changes also run the macOS quality gate, tests, and unsigned app/widget build. `CI required` aggregates the expected results.
 - No workflow requires a signing identity, provisioning profile, or notarization. Release binaries are still built locally with `scripts/release-local.sh`.
 
 ## Verification Commands
